@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Visit recorder · Doctor Assistant</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/recorder.css">
+  <script src="/assets/recorder.js" defer></script>
+</head>
+<body>
+  <header><span class="mark" aria-hidden="true">+</span> Doctor Assistant</header>
+  <main>
+    <h1>Visit recorder</h1>
+    <p class="intro">Record a fictional consultation. When you stop, the audio and timestamped transcript are saved on this computer.</p>
+    <div class="workspace">
+      <section class="panel capture" aria-labelledby="recording-heading">
+        <h2 id="recording-heading">Recording</h2>
+        <div class="clock" id="clock" aria-label="Recording duration">00:00</div>
+        <p id="status" role="status" aria-live="polite">Ready to record.</p>
+        <button id="record" type="button">Start recording</button>
+        <button id="retry" class="secondary" type="button" hidden>Retry</button>
+        <audio id="audio" aria-label="Visit recording" controls preload="metadata" hidden></audio>
+      </section>
+      <section class="panel transcript" aria-labelledby="transcript-heading">
+        <h2 id="transcript-heading">Transcript</h2>
+        <p id="hint">The words and their timestamps will appear here after you stop recording.</p>
+        <ol id="segments"></ol>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
