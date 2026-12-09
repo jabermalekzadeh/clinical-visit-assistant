@@ -1,5 +1,7 @@
 /local_data/
 /.venv/
+/.env
+/.env.local
 .DS_Store
 __pycache__/
 .pytest_cache/

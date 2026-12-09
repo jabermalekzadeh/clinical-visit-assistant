@@ -5,27 +5,195 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Visit recorder · Doctor Assistant</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/assets/recorder.css">
-  <script src="/assets/recorder.js" defer></script>
+  <link rel="stylesheet" href="/assets/recorder.css?v=9">
+  <script src="/assets/visit-note.js?v=10" defer></script>
+  <script src="/assets/note-review.js?v=6" defer></script>
+  <script src="/assets/note-dictation.js?v=1" defer></script>
+  <script src="/assets/patient-profile.js?v=1" defer></script>
+  <script src="/assets/history-question.js?v=1" defer></script>
+  <script src="/assets/patient-chart.js?v=3" defer></script>
+  <script src="/assets/recorder.js?v=5" defer></script>
 </head>
 <body>
   <header><span class="mark" aria-hidden="true">+</span> Doctor Assistant</header>
   <main>
     <h1>Visit recorder</h1>
-    <p class="intro">Record a fictional consultation. When you stop, the audio and timestamped transcript are saved on this computer.</p>
+    <p class="intro">Choose a fictional patient to record a visit or read their signed notes.</p>
+    <section class="panel patient-panel" aria-labelledby="chart-heading">
+      <div class="chart-fields">
+        <h2 id="chart-heading">Patient chart</h2>
+        <label for="patient-select">Patient</label>
+        <select id="patient-select" disabled><option value="">Choose a patient</option></select>
+        <div class="chart-actions">
+          <button id="ask-history" class="review-primary" type="button" aria-controls="history-question-panel" aria-expanded="false" hidden>Ask patient history</button>
+          <button id="new-patient" class="review-secondary" type="button" aria-controls="patient-form" aria-expanded="false" disabled>New patient</button>
+          <button id="new-visit" class="review-secondary" type="button" hidden>New visit</button>
+          <button id="link-visit" class="review-primary" type="button" hidden>Link this visit</button>
+        </div>
+        <form id="patient-form" hidden>
+          <label for="patient-name">Patient name</label>
+          <input id="patient-name" maxlength="120" required autocomplete="off">
+          <button class="review-primary" type="submit">Create patient</button>
+        </form>
+        <p id="chart-status" role="status">Loading patient charts…</p>
+        <button id="retry-charts" class="text-button" type="button" hidden>Retry loading charts</button>
+      </div>
+      <section id="history-question-panel" aria-labelledby="history-question-heading" hidden>
+        <h3 id="history-question-heading">Ask patient history</h3>
+        <form id="history-question-form">
+          <label for="history-question">Question about earlier signed visits</label>
+          <textarea id="history-question" maxlength="1000" rows="2" required></textarea>
+          <label for="history-model">History search model</label>
+          <select id="history-model">
+            <option value="llama">Llama · on this computer</option>
+            <option value="openai">OpenAI · GPT-6.2 Sol</option>
+          </select>
+          <div id="history-cloud" hidden>
+            <p>OpenAI receives your question and signed note passages from this chart.</p>
+            <label for="history-key">OpenAI API key (optional if configured on the server)</label>
+            <input id="history-key" type="password" autocomplete="off" spellcheck="false">
+          </div>
+          <button type="submit" class="review-primary">Search signed notes</button>
+        </form>
+        <p id="history-answer-status" role="status"></p>
+        <div id="history-answer" aria-live="polite"></div>
+      </section>
+      <section id="patient-profile" aria-labelledby="profile-heading" hidden>
+        <h3 id="profile-heading">Patient profile</h3>
+        <p id="profile-byline"></p>
+        <div id="profile-sections"></div>
+        <div id="profile-builder" hidden>
+          <label for="profile-model">Profile model</label>
+          <select id="profile-model">
+            <option value="llama">Llama · on this computer</option>
+            <option value="openai">OpenAI · GPT-6.2 Sol</option>
+          </select>
+          <p id="profile-cloud" hidden>Generating with OpenAI sends this patient's signed note passages to OpenAI.</p>
+          <label id="profile-key-row" hidden>OpenAI API key for this request<input id="profile-key" type="password" autocomplete="off" spellcheck="false"></label>
+          <button type="button" class="review-primary" id="profile-generate">Generate profile draft</button>
+        </div>
+        <div class="chart-actions">
+          <button type="button" class="review-primary" id="profile-review" hidden>Review draft</button>
+          <button type="button" class="review-secondary" id="profile-close" hidden>Close review</button>
+        </div>
+        <button type="button" class="text-button" id="profile-change-model" hidden>Change draft model</button>
+        <form id="profile-approval" hidden>
+          <label for="profile-signer">Profile reviewer's name</label>
+          <input id="profile-signer" type="text" maxlength="120" autocomplete="off" required>
+          <div class="chart-actions">
+            <button type="submit" class="review-primary">Approve profile</button>
+            <button type="button" class="review-secondary" id="profile-save">Save draft edits</button>
+          </div>
+        </form>
+        <p id="profile-status" role="status"></p>
+        <button id="profile-reload" type="button" class="text-button" hidden>Reload profile</button>
+      </section>
+      <div class="chart-history">
+        <h3 id="history-heading">Signed visit history</h3>
+        <p id="history-status" role="status">Choose a patient to see their signed visits.</p>
+        <ul id="patient-history" aria-labelledby="history-heading"></ul>
+        <button id="retry-history" class="text-button" type="button" hidden>Retry history</button>
+      </div>
+    </section>
     <div class="workspace">
       <section class="panel capture" aria-labelledby="recording-heading">
         <h2 id="recording-heading">Recording</h2>
+        <label for="input-mode">Recording input</label>
+        <select id="input-mode" aria-describedby="input-help">
+          <option value="room">Room microphone</option>
+          <option value="role_channels">Separate doctor and patient channels</option>
+        </select>
+        <p id="input-help">Both people can use this microphone. After recording, listen to the detected voices and identify the doctor.</p>
         <div class="clock" id="clock" aria-label="Recording duration">00:00</div>
-        <p id="status" role="status" aria-live="polite">Ready to record.</p>
-        <button id="record" type="button">Start recording</button>
+        <p id="status" role="status" aria-live="polite">Choose a patient to start recording.</p>
+        <button id="record" type="button" disabled>Start recording</button>
         <button id="retry" class="secondary" type="button" hidden>Retry</button>
+        <button id="example" type="button" disabled>Try two-speaker example</button>
         <audio id="audio" aria-label="Visit recording" controls preload="metadata" hidden></audio>
+        <label for="note-model">Draft note model</label>
+        <select id="note-model" aria-describedby="model-help">
+          <option value="llama">Llama · on this computer</option>
+          <option value="openai">OpenAI · GPT-6.2 Sol</option>
+        </select>
+        <p id="model-help">Llama drafts the note on this computer.</p>
+        <div id="openai-key-row" hidden>
+          <label for="openai-key">OpenAI API key for this request</label>
+          <input id="openai-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-help">
+          <p id="key-help">The recorder uses the key once. <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">Manage OpenAI API keys</a></p>
+        </div>
+        <button id="note-action" type="button" aria-controls="draft-panel" hidden>Generate draft note</button>
       </section>
       <section class="panel transcript" aria-labelledby="transcript-heading">
         <h2 id="transcript-heading">Transcript</h2>
         <p id="hint">The words and their timestamps will appear here after you stop recording.</p>
+        <details id="voice-review" hidden>
+          <summary id="review-title">Identify the doctor</summary>
+          <p id="review-help"></p>
+          <label class="remember"><input id="remember-doctor" type="checkbox"> Remember this doctor's voice on this computer</label>
+          <div id="voice-options"></div>
+          <button id="forget-doctor" class="text-button" type="button" hidden>Forget the remembered voice</button>
+        </details>
         <ol id="segments"></ol>
+      </section>
+      <section id="draft-panel" class="panel visit-note" aria-labelledby="draft-title" hidden>
+        <h2 id="draft-title">Draft visit note</h2>
+        <p id="draft-patient"></p>
+        <p id="draft-model-name" hidden></p>
+        <p id="draft-status" role="status" aria-live="polite"></p>
+        <div id="review-toolbar" class="review-actions" hidden>
+            <button type="button" class="review-primary" id="dictate-feedback" aria-pressed="false"><span aria-hidden="true">🎙</span> <span id="dictate-label">Dictate correction</span></button>
+            <button type="button" class="review-secondary" id="undo-feedback" hidden>Undo last change</button>
+            <button type="button" class="review-secondary" id="discard-dictation" hidden>Discard recording</button>
+        </div>
+        <div id="review-composer" class="review-form" hidden>
+          <p id="dictation-help">Tap the microphone, describe your changes, then tap again to update the draft.</p>
+          <label id="correction-key-label" hidden>OpenAI key for this review<input id="correction-key" type="password" autocomplete="off" spellcheck="false"></label>
+          <p id="correction-cloud" hidden>Dictation is transcribed locally. OpenAI receives the review text, working note and transcript evidence. A key entered here stays in this tab for this review.</p>
+          <details id="typed-feedback">
+            <summary>Type feedback</summary>
+            <form id="feedback-form">
+              <label for="feedback-text">Message to the note assistant</label>
+              <textarea id="feedback-text" maxlength="4000" rows="2"></textarea>
+              <button type="submit" class="review-secondary">Send feedback</button>
+            </form>
+          </details>
+          <p id="review-status" role="status" aria-live="polite"></p>
+          <div id="latest-exchange" aria-live="polite"></div>
+          <section id="source-confirmation" aria-labelledby="confirmation-heading" hidden>
+            <h3 id="confirmation-heading" tabindex="-1">Confirm proposed wording</h3>
+            <div id="confirmation-changes"></div>
+            <div class="review-actions">
+              <button id="confirm-wording" type="button" class="review-primary">Confirm and apply</button>
+              <button id="discard-wording" type="button" class="review-secondary">Discard proposal</button>
+            </div>
+            <p>You can also dictate “Yes, add it,” decline, or describe a revision.</p>
+          </section>
+          <details id="review-history" hidden><summary>Previous messages</summary><div id="review-messages"></div></details>
+        </div>
+        <div id="draft-sections"></div>
+        <button id="save-draft" type="button" hidden>Save draft edits</button>
+        <div id="note-review" hidden>
+          <section id="correction-preview" class="review-form" aria-labelledby="proposal-heading" hidden>
+            <h3 id="proposal-heading" tabindex="-1">Review proposed correction</h3>
+            <p id="proposal-request"></p>
+            <div class="review-columns">
+              <div><h4>Current entry</h4><p id="proposal-before"></p></div>
+              <div><h4>Proposed wording</h4><p id="proposal-after"></p></div>
+            </div>
+            <div id="proposal-evidence"></div>
+            <div class="review-actions">
+              <button id="accept-correction" type="button" class="review-primary">Accept correction</button>
+              <button id="discard-correction" type="button" class="review-secondary">Discard correction</button>
+            </div>
+          </section>
+          <form id="signature-form" class="review-form">
+            <h3>Sign visit note</h3>
+            <p id="signature-help">Signing makes this version the final, read-only note for this visit.</p>
+            <label for="signer-name">Reviewer's name</label>
+            <input id="signer-name" type="text" maxlength="120" required aria-describedby="signature-help" autocomplete="off">
+            <button type="submit" class="review-primary">Sign visit note</button>
+          </form>
+        </div>
       </section>
     </div>
   </main>
