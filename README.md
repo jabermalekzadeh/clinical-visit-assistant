@@ -1,89 +1,135 @@
-# Doctor Assistant
+# Clinical Visit Assistant
 
-Doctor Assistant is a clinical documentation project in early development. Its goal is to help a doctor draft a visit note from a conversation and find relevant information in the patient's chart during the appointment. The prototype uses fictional patients and simulated visits.
+Clinical Visit Assistant turns a recorded conversation into a structured note that a clinician can review against the original audio. At the next appointment, the clinician can ask a question about earlier visits and open the signed note behind the answer.
 
-## Run the visit recorder
+The app runs locally with Python, FastAPI, SQLite and Whisper. Choose local Llama or OpenAI for text processing.
 
-The recorder runs locally with Python 3.12, FFmpeg, and the English transcription mode of Whisper's multilingual `tiny` model. Install FFmpeg and the Python dependencies for a fresh environment (`python -m pip install -r requirements.txt`). Whisper downloads the model on first use if it is missing from its cache.
+**Use fictional patients and simulated conversations only.** This prototype requires human review. It has no user authentication or clinical validation.
 
-Start the server from the project directory.
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Visit workflow](#visit-workflow) · [Data handling](#data-handling) · [Tests and limitations](#tests-and-limitations)
+
+## One example across two visits
+
+The [built-in example](src/clinical_assistant/example.py) starts with a short conversation about knee pain. The patient describes the problem in one sentence.
+
+> My right knee has been aching for three weeks.
+
+| Stage | What the clinician can check |
+| --- | --- |
+| Transcript | Select the patient's timestamp to replay the sentence and verify the speaker. |
+| Reviewed visit note | The reason for the visit is right knee pain. The history records a duration of three weeks. |
+| Missing information | The conversation gives no examination finding, assessment or plan. The expected wording in these sections is **Not documented**. |
+| Next appointment | Ask “Which knee was aching?” and open the dated source to verify the answer against the signed note. |
+
+The clinician can search **while recording continues**. The search uses a typed question and earlier signed notes from the selected chart. Transcription starts when recording stops.
+
+## Quick start
+
+Install Python 3.12 and FFmpeg. Check that `ffmpeg -version` works in your terminal. From the project directory on macOS or Linux, run the following commands.
 
 ```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 python -m uvicorn clinical_assistant.api:app --app-dir src --reload --reload-dir src
 ```
 
-Open [the visit recorder](http://127.0.0.1:8000). Choose a patient, or select **New patient**, enter a fictional name and select **Create patient**. Each chart has its own number, including when two patients share a name.
+Open [the local recorder](http://127.0.0.1:8000). Whisper downloads the multilingual `tiny` model on first use if it is missing from the local cache.
 
-Click **Start recording**, allow microphone access, and speak. Click **Stop and transcribe** to save the audio and generate the text automatically. Each segment shows its start and end time. Click a timestamp to replay the words.
+1. Select **New patient**, enter a fictional name and select **Create patient**.
+2. Select **Separate doctor and patient channels** and click **Try two-speaker example**. This uses synthetic speech and requires no microphone or text model. The example uses Daniel and Samantha on macOS, or eSpeak NG on Linux.
+3. Replay each timestamp. To test voice grouping, start a new visit and repeat the example with **Room microphone** selected.
 
-Keep the server running while you create and review notes. If the connection drops, run the same server command from the project directory and click **Reconnect to recorder** in the visit tab. The app checks for a saved draft first. If generation is still needed, click **Generate OpenAI draft** or **Generate Llama draft** using the saved transcript.
+### Choose a text model
 
-## Speaker labels
+Drafting, conversational corrections, profile generation and history questions need a text model. Each task offers a local or cloud option.
 
-Use **Room microphone** for a two-person visit. After **Stop and transcribe**, the app analyzes the audio to group turns by voice. Play the samples under **Identify the doctor** and select the doctor's voice. When two voices are distinct, this choice labels their turns **Doctor** and **Patient** across the visit. The patient can speak first. Select a timestamp to check the assignment against the recording.
+| Provider | Configuration |
+| --- | --- |
+| Local Llama | Set `DOCTOR_ASSISTANT_NOTE_MODEL` to a local model directory before starting the server, or place the model or a symlink at `local_data/models/visit-note`. The loader expects safetensors weights and a tokenizer with a chat template. Tested with Llama 2 7B Chat. |
+| OpenAI | Enter a key when prompted or set `OPENAI_API_KEY` in the server environment. The [Responses API adapter](src/clinical_assistant/cloud_notes.py) specifies `gpt-6.2-sol`. Check that your account has access to the configured model. |
 
-Select **Remember this doctor's voice on this computer** before choosing the doctor to save a local voice reference. Later recordings use it when one voice matches clearly. A close match between candidates prompts for confirmation. Use **Review speaker labels** to correct a visit or forget the saved reference. Overlapping speech, short replies, background noise and similar voices can cause missed turns or wrong groups. Unresolved words stay in the transcript. When more than two voices are detected, only the confirmed doctor receives a role.
+Restart the server after changing environment variables. Local weights load on the first request. The local text model uses the Mac GPU when available and otherwise runs on CPU.
 
-The local speaker encoder, Resemblyzer, is included in `requirements.txt`. Existing installations can add it with `python -m pip install Resemblyzer==0.1.4` and restart the server. With the encoder unavailable, the recorder groups speech using local acoustic features. Voice references are specific to their encoder. Confirm and remember the doctor again after switching encoders.
+## How it works
 
-Click **Try two-speaker example** to try the selected recording input with fictional speech. In room mode both voices are mixed onto one track before analysis. The example uses the Daniel and Samantha voices on macOS, or eSpeak NG on Linux. For an interface with separate microphones, select **Separate doctor and patient channels**, with the doctor on the left input and the patient on the right. A duplicated stereo signal uses the shared-microphone analysis.
+The browser sends recordings and review actions to a local FastAPI server. Pydantic validates structured requests and model outputs. SQLite connects patient charts to visit folders and stores profile versions.
 
-## Saved visits
+```mermaid
+flowchart TD
+    A[Recorded visit] --> B[Transcript with speaker labels]
+    B --> C[Draft with audio citations]
+    C -->|Review and sign| D[Signed notes for this patient]
+    D --> E[Profile draft]
+    E -->|Review and approve| F[Patient profile]
+    D --> G[History search]
+    H[Typed question] --> G
+    G --> I[Quotes and dated links]
+```
 
-The app keeps the original recording, a seekable WAV copy, and `transcript.json` in `local_data/visits/<visit-id>/`. Room visits also keep the original transcription in `room-source.json`, so speaker review preserves the words. When a turn contains both voices, its first part keeps the original segment ID. Later parts link to that ID. A remembered doctor's voice reference is stored locally in `local_data/visits/.doctor-voice.json`. Git excludes the entire `local_data/` directory.
+| Component | Implementation |
+| --- | --- |
+| [Audio processing](src/clinical_assistant/speech.py) and [speaker grouping](src/clinical_assistant/diarization.py) | FFmpeg decodes audio. Whisper transcribes English speech locally. Resemblyzer groups voices, with an acoustic fallback. |
+| [Note generation](src/clinical_assistant/notes.py) and [review](src/clinical_assistant/conversation.py) | The model cites numbered speaker turns. The app checks references and flags some wording conflicts. Local inference uses PyTorch and Transformers. |
+| [Patient charts](src/clinical_assistant/patients.py) and [profiles](src/clinical_assistant/profiles.py) | Each chart has a unique ID and visible chart number. Profile entries link back to dated, signed passages. |
+| [History search](src/clinical_assistant/history_qa.py) | The app filters by patient, signature and visit date. Local search ranks sentences using `sentence-transformers/all-MiniLM-L6-v2` when cached, or shared words otherwise. Llama then checks relevance. The cloud path verifies quoted passages against the original text. |
 
-The visit's browser address reopens its saved transcript. Reopening an older shared-microphone visit analyzes the saved audio for speakers. If transcription fails after the audio is saved, **Retry** uses the same recording.
+## Visit workflow
 
-To run the tests, install `pytest` and `httpx`, then run `PYTHONPATH=src python -m pytest tests`.
+### Record and check the speakers
 
-## Draft a visit note
+Select a chart, click **Start recording** and allow microphone access. Keep the tab open. **Stop and transcribe** uploads the recording to the local server and starts transcription.
 
-After transcription and speaker identification, choose a **Draft note model** and click **Generate Llama draft** or **Generate OpenAI draft**. Both models receive the same instructions and source turns. For a history-only conversation the input contains the patient's reports and the preceding questions needed for brief answers. The full transcript remains available for review. The draft summarizes the reason for the visit and the history. Examination, assessment and plan entries require a matching statement from the doctor. Empty sections display **Not documented.** Suggestions with unverifiable wording can prompt for transcript review.
+- **Room microphone** groups speech by voice. Play samples under **Identify the doctor** and select the clinician. With two distinct voices, the other voice becomes the patient. With more speakers, only the confirmed doctor receives a role.
+- **Remember this doctor's voice on this computer** saves a local voice reference. A clear match can label later visits automatically. Use **Review speaker labels** to correct the assignment or forget the reference. Confirm the voice again after changing encoders.
+- **Separate doctor and patient channels** expects the doctor on the left input and the patient on the right. Duplicated stereo audio falls back to room analysis.
 
-On a new installation, set `DOCTOR_ASSISTANT_NOTE_MODEL` to a local Hugging Face model directory containing the safetensors weights and a tokenizer with a chat template. Alternatively, place the model or a link to it at `local_data/models/visit-note`. The prototype has been tested with Llama 2 7B Chat. The weights load on the first request. The app uses the Mac GPU when available and otherwise runs on CPU.
+Unassigned speech stays visible in the transcript. The draft excludes it.
 
-**OpenAI** uses GPT-6.2 Sol via the Responses API. Enter an API key in the local recorder when prompted, or supply `OPENAI_API_KEY` in the server environment. The initial draft-generation field clears its key on submission. Generating an OpenAI draft sends the attributed transcript text to OpenAI with response storage disabled. Audio, voice references, timestamps and visit identifiers stay local. Selecting a model or reopening its draft reads from local storage.
+### Draft, correct and sign
 
-OpenAI requests use the recorder server’s configured HTTPS proxy and respect `NO_PROXY`. If a request fails, the recorder identifies DNS, certificate, proxy, timeout, or API authentication errors where possible. After restoring the connection, generate the note from the saved visit.
+1. Choose **Generate Llama draft** or **Generate OpenAI draft**. Each provider keeps its own editable draft. Both use the same section structure and attributed source turns.
+2. Check the reason for visit, history of the present problem, examination, assessment and plan. Expand **Sources** to replay the evidence. A proposed examination should never be recorded as a completed finding.
+3. Edit an entry directly and select **Save draft edits**, or use **Dictate correction** or **Type feedback**. A request can cover several sections. For example, “Keep the three-week duration in the history and remove the hiking trip.” Review the highlighted changes, then give further feedback if needed.
+4. If a correction conflicts with the transcript, inspect the proposed wording and its sources. Revise it, discard it or choose **Confirm and apply**. The app marks confirmed wording. **Undo last change** reverses the latest conversational edit.
+5. Enter the reviewer's name and choose **Sign visit note**. Both model selections then display the same read-only snapshot, including the reviewed wording and its evidence.
 
-Expand **Sources** to read the cited words and play their timestamps. Unassigned turns are excluded. Review each draft for omissions, speaker attribution and unsupported details. Edit an entry directly or clear it to remove it, then click **Save draft edits**.
+### Review the profile and ask about prior visits
 
-Switch the model to generate or reopen the other draft from the same recording. The visit folder stores them separately in `draft-note-llama.json` and `draft-note-openai.json`. Visits with a `draft-note.json` from the earlier recorder also offer **Earlier saved draft**. The app preserves each model's saved edits and flags changes to the transcript for review.
+Select **Generate profile draft** after signing a visit. Review the summary, allergies, medications, physical exams, assessments, and plan and follow-up. You can edit or remove an entry, add a missed passage and save the draft. To compare providers on a fresh draft, select **Change draft model** before editing. **Approve profile** records a separate review decision. When a later visit is signed, **Update profile draft** incorporates new material while the previous approved version stays visible.
 
-## Correct and sign a visit note
+Choose **New visit** to keep the current chart selected. You can ask a question before, during or after recording. Use **Ask patient history** and **Search signed notes**. The search excludes the open visit, later visits, drafts and other charts. A question about the first mention searches for the earliest supporting note. A question about the first visit examines only that visit.
 
-Open a draft and select **Dictate correction**. Describe one or more changes in your own words, then select **Stop and update note**. The app transcribes your feedback locally, updates the relevant sections, and highlights the revised entries. The latest exchange shows the affected sections and their previous wording. If the assistant needs clarification, answer using the same microphone. **Type feedback** provides the same conversation by keyboard.
+When no passage qualifies, the app reports that it found no supporting record. Search results stay separate from the current note and profile. Selecting a source opens the signed visit in another tab.
 
-Each follow-up uses the current draft and recent messages. For example, say “Move the Monday phone call to the plan,” then “Make that sentence shorter.” Expand **Sources** to hear the visit evidence. A new fact you explicitly confirm can be attributed to you as a **Clinician clarification**. **Undo last change** restores the wording before the last conversational edit.
+## Data handling
 
-When a proposed edit differs from the visit evidence, the review shows the exact wording, the reason for the warning and any related timestamped transcript. Say **“Yes, add it”** or click **Confirm and apply** to use that wording. You can also discard it or dictate a revision. The draft identifies disputed wording you approve as **Confirmed by the clinician during review** and keeps the original transcript as context. Final sign-off is a separate action.
+- **On this computer.** `local_data/visits/<visit-id>/` contains the original recording, playback WAV, transcript, provider drafts and signed note. Room recordings keep a source transcript for speaker review. The chart database (`patients.sqlite3`) and optional doctor voice reference are also under `local_data/visits/`. Git ignores `local_data/`.
+- **With OpenAI selected.** Depending on the task, the app sends attributed transcript text, review messages, current note content, a history question or signed passages with visit context. Requests set `store=false`. Text may identify people. Visit audio and the doctor voice reference stay local.
+- **During corrections.** Dictation uses local speech recognition. Temporary correction audio is deleted after processing. The review text can remain in the saved draft.
+- **At sign-off.** The app records the supplied name, time, revision and evidence. It does not verify the signer's identity.
 
-The feedback recorder is separate from the visit recorder. Its temporary audio is deleted after transcription. Llama reviews feedback on this computer. When you select OpenAI, the app sends the review messages, current note and transcript evidence to OpenAI. A review key entered in the page is held only in that tab for the current review.
+### Reopen a visit or recover from an interruption
 
-When the note reads correctly, enter the reviewer's name and select **Sign visit note**. This local sign-off records the name, time, reviewed revision and evidence in `signed-note.json`. Reopening the visit displays the signed, read-only version across both model selections.
+Reopen the saved visit URL to return to its transcript. If transcription failed after upload, use **Retry** to process the same recording. After a server interruption, restart the server and select **Reconnect to recorder**. The app checks for a saved draft before you generate another one.
 
-## Patient history
+If an OpenAI request fails, check the displayed connection or authentication message. The server honors HTTPS proxy settings and `NO_PROXY`. Retry from the saved transcript after resolving the error.
 
-Select **New visit** to prepare another appointment. The same patient stays selected, and you can choose a different chart before recording. **Signed visit history** lists the selected patient's signed notes by visit date, newest first. Select a dated entry to read the signed note in a separate tab while keeping the current appointment open.
+An older unassigned visit can be filed using **Link this visit**. Check the chart number before linking. Existing signed wording and the signature are preserved. Older draft formats remain available through **Earlier saved draft**.
 
-To file a visit saved before patient charts were introduced, open its saved visit link, choose or create the correct patient and select **Link this visit**. The app preserves the original signature and wording. Patient IDs and visit associations are stored locally in `local_data/visits/patients.sqlite3`. The history reads the signed note from its original visit folder.
+## Tests and limitations
 
-### Ask patient history
+Run the [test suite](tests/) from the project root with the virtual environment active.
 
-Select a patient and choose **Ask patient history**. Type a question and select **Search signed notes**. You can ask before recording, while the microphone is recording, or while reviewing the visit afterward. The search runs separately from the recorder.
+```bash
+python -m pip install pytest httpx
+PYTHONPATH=src python -m pytest -q tests
+```
 
-For example, ask “When did the patient first mention tingling in the feet?” Each answer quotes the signed wording and links to the dated visit. A question about the first documented mention uses the earliest visit with supporting evidence. If the records do not answer the question, the app says so.
+The 82 automated tests cover recording recovery, speaker labeling, source references, corrections, sign-off, patient separation, profile updates and history queries. Some tests use simulated model or network responses. Passing them does not establish clinical accuracy.
 
-An open appointment uses only earlier signed visits from the selected chart. Once signed, the current note becomes a source for future visits. Llama checks passages locally. If the MiniLM sentence encoder (`sentence-transformers/all-MiniLM-L6-v2`) is already in the local model cache, the app uses it to rank passages by meaning. Selecting OpenAI and submitting a question sends the question and signed note passages from the selected chart to OpenAI. Questions and answers stay separate from the visit note and the patient profile.
+- **Speaker attribution.** Overlapping speech, short replies and background noise can produce wrong or missing labels.
+- **Draft accuracy.** In one run of the knee example, the local model added a hiking trip that the patient never mentioned. The app flagged the wording but still allowed sign-off. Review every claim against the recording.
+- **Search relevance.** A genuine quote can still answer the wrong question. In a simulated chart containing an X-ray order, a question about the result returned a sentence about pain. Check the cited note before relying on an answer.
 
-## Pre-visit patient profile
-
-Select a patient to see their latest approved profile above the visit history. The overview has six sections covering the summary, allergies, medications, physical exams, assessments, and plan and follow-up. Each entry links to its dated, signed visit note. An empty section displays **Not documented in this profile**.
-
-Select **Generate profile draft** to build the first overview. Choose Llama for local processing or OpenAI to send the selected patient's signed note passages to that provider. The model selects relevant passages, and the draft uses the signed wording with its original timing. To try the other provider before reviewing a new draft, select **Change draft model**. Reading a saved profile requires no model call.
-
-In **Review draft**, edit an entry, remove it, or add a missed passage from a signed note to the appropriate section. Use **Save draft edits** to come back later. To publish the reviewed version in the patient's local chart, enter the profile reviewer's name and select **Approve profile**. When another visit is signed, **Update profile draft** adds material from the new source to the reviewed entries. The approved version stays visible until the doctor approves its replacement.
-
-## Planned features
-
-- Show a before-and-after comparison of proposed profile changes at visit sign-off.
+Planned work includes a side-by-side comparison of proposed profile changes before approval.
