@@ -1,5 +1,9 @@
 # Clinical Visit Assistant
 
+[![Try Live Demo](docs/try-live-demo.svg)](https://clinical-visit-assistant.stripymouse33.chatgpt.site)
+
+Explore two fictional visits in your browser without signing in or installing anything. The demo uses synthetic audio and precomputed Whisper and Llama outputs.
+
 Clinical Visit Assistant turns a recorded conversation into a structured note that a clinician can review against the original audio. At the next appointment, the clinician can ask a question about earlier visits and open the signed note behind the answer.
 
 The app runs locally with Python, FastAPI, SQLite and Whisper. Choose local Llama or OpenAI for text processing.
